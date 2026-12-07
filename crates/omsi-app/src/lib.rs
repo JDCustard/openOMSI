@@ -190,6 +190,10 @@ mod optimiser;
 use omsi_scene::route_arrows;
 #[rustfmt::skip]
 mod server;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+mod pbr_ai;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+mod pbr_maps;
 #[rustfmt::skip]
 mod player;
 mod plugin_io;
@@ -502,7 +506,7 @@ pub(crate) fn prepare(mut args: Args, bare: bool) -> Result<Option<(Args, Option
             std::process::exit(1);
         }
     }
-    if let Some(memo) = root_memo().filter(|_| is_omsi_root(&args.root) && server_cfg.is_none() && args.pack_map.is_none()) {
+    if let Some(memo) = root_memo().filter(|_| is_omsi_root(&args.root) && server_cfg.is_none() && args.pack_map.is_none() && args.pbr_map.is_none() && args.pbr_vehicle.is_none()) {
         let _ = std::fs::write(memo, args.root.to_string_lossy().as_bytes());
     }
     // content roots: the game's own folder (mods) first, then the original installation
@@ -556,6 +560,16 @@ pub(crate) fn prepare(mut args: Args, bare: bool) -> Result<Option<(Args, Option
 pub(crate) fn make_app(mut args: Args, server_cfg: Option<server::ServerCfg>) -> Result<Option<App>> {
     if let (Some(map), Some(to)) = (args.pack_map.clone(), args.pack_to.clone()) {
         omsi_lan::map_pack::run(&map, &to)?;
+        return Ok(None);
+    }
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    if args.pbr_map.is_some() || args.pbr_vehicle.is_some() {
+        let opt = omsi_texture::pbr_gen::GenOptions { max_side: args.pbr_size, strength: args.pbr_strength };
+        pbr_maps::run(pbr_maps::PbrRun {
+            map: args.pbr_map.as_deref(), vehicle: args.pbr_vehicle.as_deref(), to: args.pbr_to.as_deref(),
+            install: &args.root, redo: args.pbr_redo, opt, models: args.pbr_models.as_deref(),
+            classic: args.pbr_classic, upscale: args.pbr_upscale, fast: args.pbr_fast, texture_size: args.pbr_texture_size,
+        })?;
         return Ok(None);
     }
     // the window's simulation beside the picture or inline, for the whole session (an

@@ -7,6 +7,7 @@
 
 mod addons;
 pub mod i18n;
+mod pbr;
 mod plugin_catalog;
 mod steam;
 mod timetable;
@@ -1173,6 +1174,16 @@ fn answer(cmd: &str, args: &Value, p: &dyn Platform) -> Answer {
             arg::<Value>(args, "settings")?,
         ),
         "graphics_profile_delete" => graphics_profile_delete(arg::<String>(args, "name")?),
+        "pbr_status" => pbr::status(),
+        "pbr_make" => pbr::make(
+            &arg::<String>(args, "kind")?,
+            &arg::<String>(args, "target")?,
+            arg::<Option<u32>>(args, "size")?,
+            arg::<Option<bool>>(args, "redo")?.unwrap_or(false),
+            arg::<Option<bool>>(args, "fast")?.unwrap_or(false),
+        ),
+        "pbr_cancel" => pbr::cancel(),
+        "pbr_remove" => pbr::remove(&arg::<String>(args, "name")?),
         "optimise_status" => Ok(core::optimise::status()),
         "optimise_arm" => optimise_arm(arg::<u32>(args, "target")?),
         "optimise_cancel" => {

@@ -7,6 +7,7 @@ import { t, bytes, ago } from '../i18n.js';
 import { call, onPhone } from '../api.js';
 import { Icon } from '../icons.js';
 import { Button, Card, Dialog, Empty, PageHead, Search, Select, Spinner, Tag, Toggle, Notice, useConfirm } from '../ui.js';
+import { PbrCard } from './pbr.js';
 import { pollNow, loadContent, cached, rereadUntil, installMod, jobRunning } from '../data.js';
 
 const KIND = { bus: ['bus', 'Bus'], map: ['map', 'Map'], archive: ['folder', 'Archive'], other: ['puzzle', 'Other'] };
@@ -229,6 +230,7 @@ export function ModsPage() {
             ? html`<p class="muted small">${t('Nothing installed since the launcher started. Big archives are checked against the free disk space before anything is unpacked; a cancelled or failed install leaves nothing behind.')}</p>`
             : html`<div class="stack">${jobs.map((j) => html`<${Job} j=${j} />`)}</div>`}
         </${Card}>
+        ${!onPhone && html`<${PbrCard} />`}
         ${status && html`<${Card} title="The Mods folder">
           <div class="stack" style="gap:10px">
             <p class="muted small">${t('Anything put into {} is installed by itself once it has finished copying.', [t('this folder')])}</p>

@@ -31,7 +31,8 @@ suffix, as Substance, Blender, Materialize and similar tools export them.
 | Packed ORM | `_orm`, `_arm` | Red occlusion, green roughness, blue metalness |
 | Packed MRA | `_mra` | Red metalness, green roughness, blue occlusion |
 | Packed RMA | `_rma` | Red roughness, green metalness, blue occlusion |
-| Height (parallax) | `_hh`, `_height`, `_heightmap`, `_disp`, `_displacement`, `_parallax` | White = high; a grey picture |
+| Height (parallax) | `_hh`, `_height`, `_heightmap`, `_disp`, `_displacement`, `_parallax` | White = high; a grey picture; 2.5 cm deep |
+| Deep relief (parallax) | `_depth` | As a height, but 12 cm deep: a facade's windows and doors set into the wall. Used only without a height map |
 
 - File types: `.png`, `.tga`, `.dds`, `.bmp`, `.jpg`, `.jpeg`.
 - Case does not matter. The suffix may also start with `-` instead of `_` (`bus-normal`).
@@ -175,6 +176,62 @@ filament
 - The emission is the material's look. It does not light the surroundings: put a
   `[light_enh]`, `[interiorlight]` or `[spotlight]` beside it for that, switched by the same
   variable.
+
+## Making maps for a map or a bus
+
+Content without maps can get them from its own textures. On the launcher's **Mods** page, the
+**PBR maps** card makes them for a map or a bus on this computer:
+
+- a normal map and a roughness map for each texture of a map's scenery, splines and ground.
+  Buildings and other objects get a light relief: a facade is a photograph, and its painted
+  windows and shadows are no dents in the wall;
+- a height map (`_height`) for the ground and splines, from which the Enhanced picture draws
+  cobbles, paving joints and kerbs with real depth (parallax occlusion mapping);
+- a depth map (`_depth`) for a building's front, where its windows and doors are plain to
+  see: the height and roughness models' maps show where it lies lower and glossier, and where
+  that comes in a few compact, window-shaped patches, those are set into the wall 12 cm deep.
+  A front where it is not plain (a brick wall, a roof, a sign, a fence one can see through)
+  keeps its light relief;
+- a surface for each texture: from its `.cfg` and its name (glass, water, metal, paint and
+  tiles only by whole words, so `WaterlooStation` stays stone), else matt where it is green
+  all over (leaves, grass);
+- for a bus, no relief (its panels stay smooth), only roughness and metalness;
+- a sharper texture up to four times the size, at most the **Largest texture** (automatic:
+  4096 px for a bus, 2048 px for a map). Signs and lettering keep their texels and get no relief.
+  It is written with its whole mip chain, as DXT1 when it is opaque and BC7 when it has
+  transparency (the size of DXT5, with cleaner colour), so the game loads it as it is.
+
+The maps go into a mod folder of their own, `Mods/PBR - <name>` in the content folder, with a
+note `openomsi-pbr.txt` in it. The game uses them from its next start; deleting the folder (the
+card's delete button) takes them out again. The original textures and the OMSI 2 folder are
+never changed. A cancelled run keeps what it made, and making the maps again goes on from there.
+The maps are derived from the authors' textures: do not pass them on without their permission.
+
+The AI maps and the sharper textures come from Kim2091's PBRify models (CC0, made for NVIDIA's
+RTX Remix), run with ONNX Runtime on the graphics card (DirectML on Windows). They are read from
+a `pbr-models` folder beside the game or in its content folder:
+
+| File | What it is |
+| --- | --- |
+| `1x-PBRify_NormalV3.onnx`, `1x-PBRify_RoughnessV2.onnx` | the normal and roughness models |
+| `1x-PBRify_Height.onnx` | the height model (optional: without it no height maps) |
+| `4x-PBRify-UpscalerV4.onnx` | the fine upscaler (a DAT2 transformer, exported at a 128 px tile: slower, much cleaner) |
+| `4x-PBRify_UpscalerSPAN_Neutral.onnx` | the quick upscaler (used without the fine one, or with `--pbr-fast`; without either the textures stay as they are) |
+| `onnxruntime.dll`, `DirectML.dll` | ONNX Runtime (`libonnxruntime.so` / `.dylib` elsewhere, on the processor) |
+
+Without the folder the maps are made the simple way: relief from the texture's brightness and a
+roughness by its surface, no sharper textures. The same runs from the command line:
+
+| Option | What it does |
+| --- | --- |
+| `--pbr-map <map>` / `--pbr-vehicle <folder or .bus>` | what to make maps for |
+| `--pbr-texture-size <px>` | the largest side of a texture made |
+| `--pbr-upscale <n>` | how many times larger a texture is made (default 2 for a map, 4 for a vehicle; 0: not at all) |
+| `--pbr-redo` | make every map again (only in a folder an earlier run made) |
+| `--pbr-fast` | the quick upscaler even when the fine one is there (the card's **Sharper textures: Fast**) |
+| `--pbr-classic` | the simple way, without the models |
+| `--pbr-models <folder>` | the models from another folder |
+| `--pbr-to <folder>` | write somewhere else than `Mods/PBR - <name>` |
 
 ## Tips
 

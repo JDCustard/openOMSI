@@ -547,3 +547,153 @@ mod cube_tests {
         assert_eq!(img.rgba[c + 2], 4 * 40);
     }
 }
+
+/// A picture as a DDS file of one mip level: DXT1 when it is opaque, else DXT5 (the game
+/// makes the further levels itself, as it does for every file).
+pub fn encode_dxt(img: &Image) -> Vec<u8> {
+    let opaque = img.rgba.chunks_exact(4).all(|p| p[3] == 255);
+    let (format, fourcc) = if opaque {
+        (crate::bc::Bc::Bc1 { punch: false }, *b"DXT1")
+    } else {
+        (crate::bc::Bc::Bc3, *b"DXT5")
+    };
+    let (blocks, _, _) = crate::bc::encode(&img.rgba, img.width, img.height, format);
+    let mut h = vec![0u8; 128];
+    let mut put = |o: usize, v: u32| h[o..o + 4].copy_from_slice(&v.to_le_bytes());
+    put(0, u32::from_le_bytes(*b"DDS "));
+    put(4, 124);
+    // caps, height, width, pixel format, linear size
+    put(8, 0x1 | 0x2 | 0x4 | 0x1000 | 0x80000);
+    put(12, img.height);
+    put(16, img.width);
+    put(20, blocks.len() as u32);
+    put(76, 32);
+    put(80, 0x4);
+    put(84, u32::from_le_bytes(fourcc));
+    put(108, 0x1000);
+    h.extend_from_slice(&blocks);
+    h
+}
+
+/// A picture as a DDS file with its whole mip chain, as a texture tool would write it: DXT1
+/// when it is opaque (half a byte a texel), else BC7 (a byte a texel, as DXT5, but without
+/// DXT5's blotchy colour). The game takes a file's chain as it is; a file of one level has
+/// its chain made at every load (or once into the texture cache). Sides that are no
+/// multiples of four: one level of DXT, as `encode_dxt`.
+pub fn encode_with_mips(img: &Image) -> Vec<u8> {
+    use crate::gpu::{PixelFormat, encode_levels, mip_count};
+    let (w, h) = (img.width, img.height);
+    if w % 4 != 0 || h % 4 != 0 || w == 0 || h == 0 {
+        return encode_dxt(img);
+    }
+    let opaque = img.rgba.chunks_exact(4).all(|p| p[3] == 255);
+    let (format, top) = if opaque {
+        (
+            PixelFormat::Bc1,
+            crate::bc::encode(&img.rgba, w, h, crate::bc::Bc::Bc1 { punch: false }).0,
+        )
+    } else {
+        (PixelFormat::Bc7, crate::bc7::encode(&img.rgba, w, h))
+    };
+    let mut levels = vec![top];
+    encode_levels(img.rgba.clone(), w, h, format, false, &mut levels);
+    let count = mip_count(w, h);
+    let mut b = vec![0u8; 128];
+    let mut put = |o: usize, v: u32| b[o..o + 4].copy_from_slice(&v.to_le_bytes());
+    put(0, u32::from_le_bytes(*b"DDS "));
+    put(4, 124);
+    // caps, height, width, pixel format, linear size, mip map count
+    put(8, 0x1 | 0x2 | 0x4 | 0x1000 | 0x80000 | 0x20000);
+    put(12, h);
+    put(16, w);
+    put(20, levels[0].len() as u32);
+    put(28, count);
+    put(76, 32);
+    put(80, 0x4);
+    put(84, u32::from_le_bytes(if opaque { *b"DXT1" } else { *b"DX10" }));
+    // texture, complex, mip map
+    put(108, 0x1000 | 0x8 | 0x40_0000);
+    if !opaque {
+        // DXGI_FORMAT_BC7_UNORM, a 2D texture, one of it
+        for v in [98u32, 3, 0, 1, 0] {
+            b.extend_from_slice(&v.to_le_bytes());
+        }
+    }
+    for l in &levels {
+        b.extend_from_slice(l);
+    }
+    b
+}
+
+#[cfg(test)]
+mod encode_tests {
+    use super::*;
+
+    fn picture(alpha: u8) -> Image {
+        let mut rgba = Vec::new();
+        for y in 0..16u32 {
+            for x in 0..8u32 {
+                rgba.extend_from_slice(&[(x * 30) as u8, (y * 15) as u8, 128, alpha]);
+            }
+        }
+        Image {
+            width: 8,
+            height: 16,
+            rgba,
+            has_alpha: alpha < 255,
+        }
+    }
+
+    #[test]
+    fn a_dds_with_its_chain_reads_back_whole() {
+        for alpha in [255, 100] {
+            let src = picture(alpha);
+            let bytes = encode_with_mips(&src);
+            assert_eq!(&bytes[84..88], if alpha == 255 { b"DXT1" } else { b"DX10" });
+            let back = decode(&bytes).unwrap();
+            assert_eq!((back.width, back.height), (8, 16));
+            let off = back.rgba.iter().zip(&src.rgba).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
+            assert!(off < 32, "{off}");
+            // the game takes every level from the file, none made again
+            let (t, _) = crate::gpu::load_gpu_bytes(&bytes, std::path::Path::new("x.dds"), crate::gpu::GpuOptions { bc: true, compress: false }).unwrap();
+            assert_eq!(t.levels.len() as u32, crate::gpu::mip_count(8, 16));
+            assert_eq!(t.format, if alpha == 255 { crate::gpu::PixelFormat::Bc1 } else { crate::gpu::PixelFormat::Bc7 });
+        }
+    }
+
+    #[test]
+    fn a_bc7_file_of_one_level_gets_its_chain_from_bc7() {
+        let src = picture(100);
+        let mut one = encode_with_mips(&src);
+        // the top level alone, as a tool writes it without mips
+        one[28..32].copy_from_slice(&1u32.to_le_bytes());
+        one[8..12].copy_from_slice(&0x81007u32.to_le_bytes());
+        one.truncate(148 + 8 * 16 / 16 * 16);
+        let (t, _) = crate::gpu::load_gpu_bytes(&one, std::path::Path::new("x.dds"), crate::gpu::GpuOptions { bc: true, compress: false }).unwrap();
+        assert_eq!(t.format, crate::gpu::PixelFormat::Bc7);
+        assert_eq!(t.levels.len() as u32, crate::gpu::mip_count(8, 16));
+        // the next level is the picture's colour, not a misread of its blocks
+        let l1 = crate::gpu::PixelFormat::Bc7.decode_level(&t.levels[1], 4, 8, true);
+        let mean = |v: &[u8]| v.chunks_exact(4).map(|p| p[2] as u32).sum::<u32>() / (v.len() / 4) as u32;
+        assert!(mean(&l1).abs_diff(128) < 12, "{}", mean(&l1));
+    }
+
+    #[test]
+    fn a_written_dds_reads_back() {
+        for alpha in [255, 100] {
+            let src = picture(alpha);
+            let bytes = encode_dxt(&src);
+            assert_eq!(&bytes[84..88], if alpha == 255 { b"DXT1" } else { b"DXT5" });
+            let back = decode(&bytes).unwrap();
+            assert_eq!((back.width, back.height), (8, 16));
+            let err = src
+                .rgba
+                .iter()
+                .zip(&back.rgba)
+                .map(|(a, b)| (*a as i32 - *b as i32).abs())
+                .max()
+                .unwrap();
+            assert!(err < 32, "alpha {alpha}: off by {err}");
+        }
+    }
+}
